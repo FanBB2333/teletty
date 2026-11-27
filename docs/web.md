@@ -41,14 +41,14 @@ For a sibling checkout with a host app under `web/`, use `"@teletty/web": "link:
 | `StyledLines({screen, labels?})` | Renders runs and newlines. Repeated blank lines collapse to one and trailing blank lines are trimmed. Whitespace with a painted background stays visible. An unknown style index uses the default appearance. |
 | `tail(text, lines = 18)` | Returns the last nonblank lines of plain text, joined with newlines. |
 | `tailOf(screen, keep = 40)` | Drops trailing blank rows, then slices the last raw rows for the wall. Pass the result to `StyledLines`. |
-| `TerminalScreen({text?, screen?, onInput?, labels?})` | A focusable `pre.terminal-screen` with a styled or plain view. It follows updates while the reader is within 60 px of the bottom. Supplying `onInput` enables keyboard and paste capture and sets `data-typing`. Input resumes following. |
+| `TerminalScreen({text?, screen?, onInput?, labels?, scroll?})` | A focusable `pre.terminal-screen` with a styled or plain view. It follows updates while the reader is within 60 px of the bottom. Supplying `onInput` enables keyboard and paste capture and sets `data-typing`. Input resumes following. Pass `scroll={{ref, onScroll}}` to coordinate the viewport with another tab or a composer. |
 | `Typed`, `keyName(event)` | Events are `{text}`, `{paste}`, or `{keys}`. The helper maps named DOM keys and Ctrl+C/D/O/T. The screen leaves Command shortcuts and composing key events to the browser. |
 | `useTyper(send, settled?, fail?)` | Returns an enqueue function. One request runs at a time. Adjacent waiting text merges, paste and keys keep their positions. A failed send discards the pending queue and calls `fail(message)`. The settled callback runs after a 150 ms redraw delay. |
 | `KEYS`, `KeyName` | The ordered list and union of all 23 public wire names. Labels on buttons can differ from these names. |
 
 ## Wall and dialogs
 
-`useScreens(read, intervalMs = 2500)` accepts a function returning a promise of `ScreensNow`. It returns `{screens, unread, error, refresh}`. The first read starts on mount. Each later read waits for the previous one to settle and for the interval to elapse. Hidden documents skip reads. A failure keeps the last good wall, and unmounting stops polling. Call `refresh()` to request an immediate read.
+`useScreens(read, intervalMs = 2500)` accepts a function returning a promise of `ScreensNow`. It returns `{screens, unread, error, refresh}`. The first read starts on mount. Each later read waits for the previous one to settle and for the interval to elapse. Hidden documents skip reads. A failure keeps the last good wall, and unmounting stops polling. Call `refresh()` to request an immediate read. A `null` interval pauses polling and retains the last snapshot. Restoring the interval starts a fresh read.
 
 ```tsx
 import { ScreenWall, useScreens, type TerminalInfo } from '@teletty/web';
@@ -62,7 +62,7 @@ function Wall({ items, open }: { items: TerminalInfo[]; open: (id: string) => vo
 }
 ```
 
-Items need an `id` and may have a `name`. Pass `null` for a loading list and `[]` for an empty one. The default header shows the name or ID. Use `renderHeader` and `renderFooter` for application metadata, `href(item)` for native links, and `onSelect(item)` for local selection. With both callbacks, modified clicks use the link. An optional `bucket(item)` sets the tile's `data-b` for host styling.
+Items need an `id` and may have a `name`. Pass `null` for a loading list and `[]` for an empty one. Pass `empty` for a custom empty state. When the host owns the surrounding `div.tw-body`, pass `container={false}` to render its contents directly. The default header shows the name or ID. Use `renderHeader` and `renderFooter` for application metadata, `href(item)` for native links, and `onSelect(item)` for local selection. With both callbacks, modified clicks use the link. An optional `bucket(item)` sets the tile's `data-b` for host styling.
 
 `TermPrompt` contains the digest, title, body lines, options, and hint. Each `TermOption` has a zero-based index, display label, current flag, and optional digit represented as a string or null. Use `PromptDialog` with `id`, `prompt`, `onAnswer(digest, option)`, and `onClose`. It opens a native modal, accepts number shortcuts, serializes answers, and shows a rejected answer inline. The optional `children` slot adds application controls.
 
@@ -94,6 +94,8 @@ The components accept a partial `labels` object. Unspecified entries come from `
 Style the wall through `.tw-body`, `.tw-grid`, `.tw-tile`, `.tw-who`, `.tw-screen`, `.tw-lines`, `.tw-wait`, and `.tw-blank`. The full screen uses `.terminal-screen` with an optional `[data-typing]` marker. The generic stylesheet reads `--ink`, `--panel`, `--panel2`, `--muted`, `--line`, `--brand`, `--font`, `--head`, `--mono`, `--out`, and `--spring` from the host, with neutral fallbacks. A styled screen draws its own theme. The default dialog uses native elements that the host can style or replace with its own view.
 
 ## Standalone app
+
+`pnpm --dir web check:app` builds in a temporary directory and compares every asset with `src/teletty/static/`.
 
 From the repository root, run `pnpm --dir web install`, `pnpm --dir web typecheck`, and `pnpm --dir web build:app`. The build replaces `src/teletty/static/`. The server serves these assets at its root. For Vite development, set `TELETTY_DEV_API` to a running teletty server's origin and run `pnpm --dir web dev:app`. Vite proxies API requests to that server.
 

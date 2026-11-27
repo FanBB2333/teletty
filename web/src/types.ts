@@ -31,7 +31,8 @@ export interface TerminalInfo {
   cwd: string;
   argv: string[];
   created: string;
-  status: 'running' | 'exited';
+  status: 'running' | 'exited' | 'failed' | 'unavailable';
+  error?: string;
   typing: boolean;
   attach: string | null;
 }

@@ -41,6 +41,7 @@ h2 { font-size: 22px; }
 .status { gap: 5px; white-space: nowrap; }
 .status i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .status[data-status=running] i { background: var(--brand); }
+.status[data-status=unavailable] i, .status[data-status=failed] i { background: var(--danger); }
 main > .tw-body { padding: 22px 0 0; }
 .tw-tile { font-family: var(--font); }
 .tw-blank { padding: 40px 20px; margin-top: 6vh; }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { keyName } from './input';
 import { englishLabels, type Labels } from './labels';
 import type { ScreenRun, StyledScreen, Typed } from './types';
@@ -47,9 +47,11 @@ export interface TerminalScreenProps {
   screen?: StyledScreen | null;
   onInput?: (input: Typed) => void;
   labels?: Labels;
+  /** Let a host coordinate this viewport with another tab or its composer. */
+  scroll?: Pick<ComponentProps<'pre'>, 'ref' | 'onScroll'>;
 }
 
-export function TerminalScreen({ text, screen, onInput, labels }: TerminalScreenProps) {
+export function TerminalScreen({ text, screen, onInput, labels, scroll }: TerminalScreenProps) {
   const words = { ...englishLabels, ...labels };
   const pane = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
@@ -60,10 +62,10 @@ export function TerminalScreen({ text, screen, onInput, labels }: TerminalScreen
     follow.current = true;
     onInput?.(input);
   }
-  return <pre className="terminal-screen" ref={pane} tabIndex={0} aria-label={words.screen}
+  return <pre className="terminal-screen" ref={scroll ? scroll.ref : pane} tabIndex={0} aria-label={words.screen}
     data-typing={onInput ? '' : undefined} title={onInput ? words.typeHint : undefined}
     style={screen ? { color: screen.theme.fg, background: screen.theme.bg } : undefined}
-    onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}
+    onScroll={scroll ? scroll.onScroll : ({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}
     onKeyDown={e => {
       if (!onInput || e.nativeEvent.isComposing || e.metaKey) return;
       const name = keyName(e);

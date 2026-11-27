@@ -18,6 +18,8 @@ export const appLabels = {
   backends: { headless: 'Headless', tmux: 'tmux', herdr: 'herdr' } satisfies Record<BackendName, string>,
   running: 'Running',
   exited: 'Exited',
+  failed: 'Failed',
+  unavailable: 'Unavailable',
   retry: 'Retry',
   confirmClose: (name: string) => 'Close “' + name + '”?',
   closeDetail: 'This ends the terminal session and removes it from the wall.',

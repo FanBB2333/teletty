@@ -15,7 +15,7 @@ function selection() {
 }
 
 function Status({ terminal, labels }: { terminal: TerminalInfo; labels: AppLabels }) {
-  return <span className="status" data-status={terminal.status}><i aria-hidden="true" />{labels[terminal.status]}</span>;
+  return <span className="status" data-status={terminal.status} title={terminal.error}><i aria-hidden="true" />{labels[terminal.status]}</span>;
 }
 
 function Wall({ client, labels }: Props) {

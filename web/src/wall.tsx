@@ -8,6 +8,8 @@ export interface ScreenWallProps<T extends { id: string; name?: string }> {
   screens: ScreensNow['screens'] | null;
   unread?: boolean;
   labels?: Labels;
+  empty?: ReactNode;
+  container?: boolean;
   href?: (item: T) => string;
   onSelect?: (item: T) => void;
   renderHeader?: (item: T) => ReactNode;
@@ -25,12 +27,12 @@ function Preview({ screen, waiting, labels }: { screen?: ScreenNow; waiting: str
 }
 
 export function ScreenWall<T extends { id: string; name?: string }>({
-  items, screens, unread, labels, href, onSelect, renderHeader, renderFooter, bucket,
+  items, screens, unread, labels, empty, container = true, href, onSelect, renderHeader, renderFooter, bucket,
 }: ScreenWallProps<T>) {
   const words = { ...englishLabels, ...labels };
   const waiting = screens ? words.empty : unread ? words.unread : words.reading;
-  return <div className="tw-body">
-    {!items?.length ? <p className="tw-blank">{items ? words.noTerminals : words.loading}</p> :
+  const content = !items ? <p className="tw-blank">{words.loading}</p> :
+      !items.length ? empty ?? <p className="tw-blank">{words.noTerminals}</p> :
       <div className="tw-grid">{items.map((item, i) => (
         <a key={item.id} className="tw-tile" data-b={bucket?.(item)} style={{ ['--i' as string]: i }}
           href={href?.(item)} title={words.openTerminal} role={!href && onSelect ? 'button' : undefined}
@@ -47,6 +49,6 @@ export function ScreenWall<T extends { id: string; name?: string }>({
           <Preview screen={screens?.[item.id]} waiting={waiting} labels={words} />
           <footer>{renderFooter ? renderFooter(item) : <em>{words.open}</em>}</footer>
         </a>
-      ))}</div>}
-  </div>;
+      ))}</div>;
+  return container ? <div className="tw-body">{content}</div> : content;
 }

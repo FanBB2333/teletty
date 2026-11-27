@@ -21,15 +21,18 @@ export function useTyper(send: (input: Typed) => Promise<unknown>, settled?: () 
   const queue = useRef<Typed[]>([]);
   const running = useRef(false);
   const mounted = useRef(false);
-  const redraw = useRef<number>();
+  const redraws = useRef(new Set<number>());
   const callbacks = useRef({ send, settled, fail });
   callbacks.current = { send, settled, fail };
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; clearTimeout(redraw.current); };
+    return () => {
+      mounted.current = false;
+      for (const timer of redraws.current) clearTimeout(timer);
+      redraws.current.clear();
+    };
   }, []);
   return useCallback((input: Typed) => {
-    clearTimeout(redraw.current);
     const last = queue.current.at(-1);
     if ('text' in input && last && 'text' in last) last.text += input.text;
     else queue.current.push({ ...input });
@@ -42,11 +45,17 @@ export function useTyper(send: (input: Typed) => Promise<unknown>, settled?: () 
           await callbacks.current.send(next);
         } catch (error) {
           queue.current = [];
-          if (mounted.current) callbacks.current.fail?.(englishLabels.error(error));
+          callbacks.current.fail?.(englishLabels.error(error));
         }
       }
       running.current = false;
-      if (mounted.current) redraw.current = window.setTimeout(() => callbacks.current.settled?.(), 150);
+      if (mounted.current) {
+        const timer = window.setTimeout(() => {
+          redraws.current.delete(timer);
+          callbacks.current.settled?.();
+        }, 150);
+        redraws.current.add(timer);
+      }
     })();
   }, []);
 }

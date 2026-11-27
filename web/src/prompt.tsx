@@ -36,7 +36,7 @@ export function usePrompt({ id, choices, onClose, labels }: PromptOptions) {
   }, []);
   function finish() {
     dismissed.add(id);
-    onClose();
+    if (active.current) onClose();
   }
   function close() {
     if (!pending.current) finish();
@@ -48,7 +48,7 @@ export function usePrompt({ id, choices, onClose, labels }: PromptOptions) {
     setError('');
     try {
       await choices[i].pick();
-      if (active.current) finish();
+      finish();
     } catch (e) {
       if (active.current) setError((labels?.error ?? englishLabels.error)(e));
     } finally {
