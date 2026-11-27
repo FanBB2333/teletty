@@ -1,0 +1,38 @@
+import { englishLabels, type BackendName, type KeyName } from '@teletty/web';
+
+export const appLabels = {
+  ...englishLabels,
+  brand: 'teletty',
+  terminals: 'Terminals',
+  newTerminal: 'Open terminal',
+  closeTerminal: 'Close terminal',
+  cancel: 'Cancel',
+  command: 'Command and arguments',
+  commandHelp: 'Enter the executable on the first line, then one argument per line. Spaces are preserved.',
+  commandExample: 'sh\n-i',
+  name: 'Name',
+  cwd: 'Working directory',
+  optional: 'Optional',
+  backend: 'Backend',
+  defaultBackend: 'Server default',
+  backends: { headless: 'Headless', tmux: 'tmux', herdr: 'herdr' } satisfies Record<BackendName, string>,
+  running: 'Running',
+  exited: 'Exited',
+  retry: 'Retry',
+  confirmClose: (name: string) => 'Close “' + name + '”?',
+  closeDetail: 'This ends the terminal session and removes it from the wall.',
+  back: 'All terminals',
+  answer: 'Answer prompt',
+  keys: 'Terminal keys',
+  submit: 'Send',
+  message: 'Message to terminal',
+  count: (n: number) => n === 1 ? '1 terminal' : n + ' terminals',
+  keycaps: {
+    enter: 'Enter', esc: 'Esc', tab: 'Tab', 'shift+tab': 'Shift+Tab', space: 'Space', backspace: 'Backspace',
+    up: '↑', down: '↓', left: '←', right: '→', pageup: 'PgUp', pagedown: 'PgDn',
+    '1': '1', '2': '2', '3': '3', '4': '4', y: 'y', n: 'n', '/': '/',
+    'ctrl+c': 'Ctrl+C', 'ctrl+d': 'Ctrl+D', 'ctrl+o': 'Ctrl+O', 'ctrl+t': 'Ctrl+T',
+  } satisfies Record<KeyName, string>,
+  keyNames: { up: 'Up', down: 'Down', left: 'Left', right: 'Right', pageup: 'Page up', pagedown: 'Page down' } as Partial<Record<KeyName, string>>,
+};
+export type AppLabels = typeof appLabels;
