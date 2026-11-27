@@ -136,7 +136,38 @@ def test_server_restart_reconnects_original_pty_and_missing_host(headless, short
         eventually(lambda: "⏺ reply same process" in c.get(url).json()["text"])
     stop_private_daemon(headless)
     with TestClient(create_app(settings=settings)) as c:
-        assert c.get("/api/terminals").json()["terminals"] == [info | {"status": "exited"}]
+        missing, = c.get("/api/terminals").json()["terminals"]
+        assert missing["id"] == info["id"] and missing["status"] == "unavailable" and missing["error"]
         assert "error" in c.get("/api/screens").json()["screens"][info["id"]]
         assert c.delete(url).json() == {"ok": True}
     assert not headless.path.exists()
+
+
+def test_list_http_and_cli_include_unreachable_host(headless, short_dir):
+    from .conftest import fake_argv
+    from .test_cli import cli
+
+    settings = Settings(data_dir=short_dir, herdr_socket=short_dir / "offline.sock")
+    fleet = Fleet.from_settings(settings)
+    live = fleet.open(fake_argv())
+    try:
+        record = fleet.store.get(live["id"]) | {"id": "offline", "backend": "herdr", "handle": {"pane": "fixture"}}
+        record.pop("host", None)
+        fleet.store.put(record)
+        rows = fleet.list()
+        assert rows[0] == live and rows[1]["status"] == "unavailable"
+        assert rows[1]["id"] == "offline" and rows[1]["error"] and rows[1]["attach"] is None
+        with TestClient(create_app(fleet)) as client:
+            assert client.get("/api/terminals").json() == {"terminals": rows}
+        assert json.loads(cli("ls", "--data-dir", short_dir, "--herdr-socket", settings.herdr_socket).stdout) == rows
+    finally:
+        fleet.close(live["id"])
+
+
+@pytest.mark.parametrize("size,compress,encoded", [(5000, False, False), (5000, True, True), (5, True, False)])
+def test_packed_host_negotiation(size, compress, encoded):
+    request = Request({"type": "http", "headers": [(b"accept-encoding", b"gzip;q=0")]})
+    response = packed(request, "x" * size, compress=compress)
+    assert response.headers.get("Content-Encoding") == ("gzip" if encoded else None)
+    assert response.headers.get("Vary") == ("Accept-Encoding" if encoded else None)
+    assert json.loads(gzip.decompress(response.body) if encoded else response.body) == "x" * size

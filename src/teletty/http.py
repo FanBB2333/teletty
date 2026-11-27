@@ -39,12 +39,16 @@ def _accepts_gzip(header: str) -> bool:
     return accepted.get("gzip", accepted.get("*", False))
 
 
-def packed(request: Request, data, *, status_code=200, headers=None) -> Response:
+def packed(request: Request, data, *, status_code=200, headers=None, compress: bool | None = None) -> Response:
+    """Pass a negotiated compression choice when the host handles Accept-Encoding."""
     body = json.dumps(jsonable_encoder(data), ensure_ascii=False, separators=(",", ":")).encode()
     headers = dict(headers or {})
     if len(body) >= GZIP_THRESHOLD:
-        headers["Vary"] = "Accept-Encoding"
-        if _accepts_gzip(request.headers.get("accept-encoding", "")):
+        if compress is None or compress:
+            headers["Vary"] = "Accept-Encoding"
+        if compress is None:
+            compress = _accepts_gzip(request.headers.get("accept-encoding", ""))
+        if compress:
             body = gzip.compress(body, 5)
             headers["Content-Encoding"] = "gzip"
     return Response(body, status_code=status_code, media_type="application/json", headers=headers)
@@ -97,7 +101,8 @@ def router(fleet: Fleet, token: str | None = None, *, app_name=APP_NAME) -> APIR
                                   status_code=422)
                 except TelettyError as exc:
                     status = {"terminal_not_found": 404, "store_invalid": 500, "store_read": 500, "store_write": 500,
-                              "herdr_unavailable": 503, "daemon_unreachable": 503, "daemon_start": 503}.get(exc.code, 400)
+                              "different_host": 409, "herdr_unavailable": 503,
+                              "daemon_unreachable": 503, "daemon_start": 503}.get(exc.code, 400)
                     return packed(request, {"detail": str(exc), "code": exc.code},
                                   status_code=getattr(exc, "status", status))
 

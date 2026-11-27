@@ -26,8 +26,10 @@ class Terminal:
     def prompt(self) -> dict | None:
         return prompts.parse(self.backend.glance(self.handle))
 
-    def answer(self, digest: str, option: int) -> None:
-        prompt = self.prompt() if self.alive() else None
+    def answer(self, digest: str, option: int, *, live: bool | None = None) -> None:
+        if live is None:
+            live = self.alive()
+        prompt = self.prompt() if live else None
         names = prompts.answer(prompt, digest, option, self.messages)
         # A numbered dialog can legitimately send digits outside the public key bar.
         self.backend.keys(self.handle, names)

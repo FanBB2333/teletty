@@ -92,6 +92,7 @@ def test_herdr_backend_workspace_identity_and_reconnect(host, short_dir):
     assert not fleet.get("first")["typing"]
     assert resumed.workspaces["group"] == first["workspace"]
     second = resumed.open(spec | {"name": "Second"})
+    owned = second
     try:
         h = Terminal(resumed, second)
         assert second["workspace"] == first["workspace"] and len(host.workspaces) == 1
@@ -112,12 +113,21 @@ def test_herdr_backend_workspace_identity_and_reconnect(host, short_dir):
             h.type("literal")
         assert typing.value.code == "typing_unsupported"
         host.emit(id=second["terminal"], terminal_id="another-session")
+        owned = second | {"terminal": "another-session"}
         assert not h.alive()
-        with pytest.raises(BackendError):
-            h.submit("stale")
-        assert host.calls[-1][0] == "agent.get"
+        for operation in (h.screen, lambda: h.screen(history=True), h.preview, h.prompt,
+                          lambda: h.submit("stale"), lambda: h.keys(["enter"]), lambda: h.type("x")):
+            start = len(host.calls)
+            with pytest.raises(BackendError) as error:
+                operation()
+            assert error.value.code == "terminal_exited"
+            assert host.calls[start:] == [("agent.get", {"target": second["pane"]})]
+        start = len(host.calls)
+        h.close()
+        assert host.calls[start:] == [("agent.get", {"target": second["pane"]})]
+        assert second["tab"] in host.tabs and client.get(second["pane"])["terminal_id"] == "another-session"
     finally:
-        resumed.close(second)
+        resumed.close(owned)
         fleet.close("first")
     assert not host.tabs and not host.workspaces
     # Closing the last tab discards the host workspace. The next open recovers its stale grouping.
@@ -161,3 +171,13 @@ def test_feed_backoff_caps_at_thirty_seconds(short_dir, restart):
     feed._panes, feed._stream, feed._live, feed._restart = set(), None, False, restart
     feed._run()
     assert waits == [1, 2, 4, 8, 16, 30, 30] and not feed.live
+
+
+@pytest.mark.parametrize("code,display", [(None, "unknown"), ("tmux_failed", "tmux_failed")])
+def test_unknown_host_codes_use_host_text(code, display):
+    messages = Messages({"herdr_failed": "host: {host_code}", "herdr_unknown_code": "unknown",
+                         "tmux_failed": "tmux: {error}"})
+    with pytest.raises(HerdrError) as exc:
+        _result({"id": "a", "error": {"code": code}}, "a", messages)
+    assert str(exc.value) == "host: " + display
+    assert exc.value.code == (code or "herdr_failed")

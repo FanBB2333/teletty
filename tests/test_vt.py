@@ -1,5 +1,17 @@
 """The background terminals' screen: the escape sequences agent CLIs draw with, read back as text."""
+import pytest
+
 from teletty.vt import Screen
+
+
+@pytest.mark.parametrize("final", list("ABCDEFGHf`adeIZr"))
+def test_cursor_parameters_stay_within_screen(final):
+    s = Screen(8, 4)
+    for params in ("-9", "-9;2", "2;-9", "200;200", "0;0"):
+        s.csi(params, final)
+        assert 0 <= s.x < s.cols and 0 <= s.y < s.rows
+        assert 0 <= s.top <= s.bottom < s.rows
+        s.put("x")
 
 
 def screen(data, cols=20, rows=5):

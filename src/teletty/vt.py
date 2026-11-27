@@ -14,7 +14,7 @@ from collections import deque
 from typing import Callable
 
 from . import ansi
-from .config import APP_NAME, COLS, ROWS
+from .config import APP_NAME, COLS, DEFAULT_MESSAGES, ROWS
 
 INTERMEDIATE = ' !"#$%&\'()*+,-./'
 TRACKED = {1, 6, 7, 25, 47, 1047, 1048, 1049, 2004}  # private modes a DECRQM query gets a real answer for
@@ -36,6 +36,8 @@ class Buffer:
 class Screen:
     def __init__(self, cols: int = COLS, rows: int = ROWS, reply: Callable[[str], None] | None = None,
                  history: int = 5000, term_name: str = APP_NAME):
+        if cols < 1 or rows < 1:
+            raise ValueError(DEFAULT_MESSAGES("bad_size"))
         self.term_name = term_name
         self.cols, self.rows = cols, rows
         self.reply = reply or (lambda s: None)
@@ -237,7 +239,8 @@ class Screen:
 
     def restore(self) -> None:
         if self.saved:
-            self.x, self.y = min(self.saved[0], self.cols - 1), min(self.saved[1], self.rows - 1)
+            self.x = max(0, min(self.saved[0], self.cols - 1))
+            self.y = max(0, min(self.saved[1], self.rows - 1))
         self.wrapnext = False
 
     def erase(self, y: int, start: int, end: int) -> None:
@@ -267,6 +270,10 @@ class Screen:
         except ValueError:
             if final == 'm' and not prefix and not inter:
                 self.pen = ansi.apply(self.pen, body)
+            return
+        # CSI counts and positions are unsigned. A signed count reverses the
+        # direction of relative moves and can also corrupt row lengths in edits.
+        if any(p < 0 for p in params):
             return
         arg = params[0] if params else 0
         n = arg or 1
@@ -374,7 +381,7 @@ class Screen:
         elif f == 'r':
             top = (params[0] if params and params[0] else 1) - 1
             bottom = (params[1] if len(params) > 1 and params[1] else rows) - 1
-            if top < bottom < rows:
+            if 0 <= top < bottom < rows:
                 self.top, self.bottom = top, bottom
                 self.x, self.y, self.wrapnext = 0, top if 6 in self.modes else 0, False
         elif f == 's' and not params:

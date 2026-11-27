@@ -19,7 +19,7 @@ queues, read receipts. teletty knows terminals, not agents.
 3. **A terminal outlives the server.** Shutting down a teletty server, a `Fleet` or a backend object never closes a
    terminal. Only an explicit `close` does. On start, stored handles are reconnected, never relaunched.
 4. **No branding or locale inside the core.** Names, socket namespaces, tmux option names and every user-visible string
-   are parameters with English defaults. Papertown passes its current values so its behaviour stays byte-identical.
+   are parameters with English defaults. Papertown supplies its existing identity, exit note and application messages.
 5. **Configuration in one place.** Defaults are defined once (`teletty/config.py`), overridable by `TELETTY_*` environment
    variables and command-line flags. No port, path or executable is hard-coded anywhere else.
 
@@ -59,10 +59,14 @@ teletty/
 
 These are what already-running terminals and existing clients depend on. The extraction keeps every one of them.
 
-- **ptyd wire protocol**: one JSON object per line, one connection per operation; ops `ping, open, list, state, screen,
+- **ptyd wire protocol** is identical for well-formed requests. Teletty supplies the error text for malformed requests.
+  An `open` missing `argv` receives `{"ok":false,"message":"Invalid request."}` by default.
+  Each connection carries one operation with one JSON object per line. The operations are `ping, open, list, state, screen,
   paste, keys, close` with the exact request and response fields, `gone` errors, and the State object
-  `{id,name,pid,alive,code,started,output_at,bytes,bracketed,title}`. Socket path: `<data_dir>/ptyd.sock`, or when that
-  is 100 characters or longer `<tmpdir>/<namespace>-<uid>/<sha256(path)[:16]>.sock` (Papertown's namespace is
+  `{id,name,pid,alive,code,started,output_at,bytes,bracketed,title}`. A decoder failure retains the screen with a
+  one-line note and adds an `error` field for that terminal. The direct socket is `<data_dir>/ptyd.sock` when it is
+  under 100 characters and its encoded pathname plus its terminator fits `sun_path`. Longer paths use
+  `<tmpdir>/<namespace>-<uid>/<sha256(path)[:16]>.sock` (Papertown's namespace is
   `papertown`). Lock file `<socket>.lock`. Timing: Enter 100 ms after a paste, 30 ms between named keys. Environment
   stripping list and `TERM=xterm-256color`, `COLORTERM=truecolor`. Idle exit after 600 s with no entries.
 - **tmux**: `-L <socket>` and `-f <config>` supplied by the caller; pane identity option name supplied by the caller
@@ -107,7 +111,8 @@ from teletty.http import router, packed          # needs the "http" extra
 - `Fleet(store, backends)`: `open(argv, name=None, cwd=None, env=None, backend="headless") -> Info`, `get(id)`,
   `list()`, `terminal(id) -> Terminal`, `screens(ids=None) -> {id: screen | {"error": str}}` (each read isolated),
   `close(id)`. `Store` is a small protocol (`all, get, put, delete`); `JsonStore(path)` writes atomically.
-  Info: `{id, name, backend, cwd, argv, created, status: "running" | "exited", typing: bool, attach: str | None}`.
+  Info includes `id, name, backend, cwd, argv, created, status, typing, attach`. Status is `running`, `exited`,
+  `failed` or `unavailable`. Unavailable records include an `error` message.
 
 ## HTTP API (`teletty serve`, `teletty.http.router`)
 

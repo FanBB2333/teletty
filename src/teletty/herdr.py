@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from uuid import uuid4
 
-from .config import DEFAULT_MESSAGES, HERDR_ENABLED, HERDR_TIMEOUT, Messages, TelettyError
+from .config import DEFAULT_MESSAGES, ENGLISH, HERDR_ENABLED, HERDR_TIMEOUT, Messages, TelettyError
 
 EVENTS = ("pane.agent_detected", "pane.closed", "pane.exited")
 HOST_ERRORS = {"agent_blocked", "agent_not_found", "pane_not_found", "agent_not_ready", "timeout"}
@@ -52,11 +52,11 @@ def _result(data: dict, request_id: str, messages=DEFAULT_MESSAGES) -> dict:
     if "error" in data:
         if not isinstance(data["error"], dict):
             raise HerdrError.from_code("herdr_invalid", messages)
-        code = data["error"].get("code") or "herdr_failed"
+        code = data["error"].get("code") or ""
         if not isinstance(code, str):
             raise HerdrError.from_code("herdr_invalid", messages)
-        label = code if code in HOST_ERRORS or code in messages.overrides else "herdr_failed"
-        raise HerdrError(messages(label, host_code=code), code)
+        label = code if code in HOST_ERRORS or (code in messages.overrides and code not in ENGLISH) else "herdr_failed"
+        raise HerdrError(messages(label, host_code=code or messages("herdr_unknown_code")), code or "herdr_failed")
     if not isinstance(data.get("result"), dict):
         raise HerdrError.from_code("herdr_invalid", messages)
     return data["result"]
@@ -114,8 +114,10 @@ class Herdr:
             raise HerdrError.from_code("herdr_invalid", self.messages)
         return agent
 
-    def read(self, target: str, lines: int = 200, colours: bool = False) -> str:
+    def read(self, target: str, lines: int = 200, colours: bool = False, *, verify: Callable[[], None] | None = None) -> str:
         # Unwrapping history takes herdr longer than the other calls, more so while several agents work.
+        if verify:
+            verify()
         try:
             fmt = {"format": "ansi"} if colours else {}
             read = self.call("agent.read", {"target": target, "source": "recent_unwrapped", "lines": lines} | fmt, 5).get("read")
@@ -124,6 +126,8 @@ class Herdr:
             # can only scroll back while they are idle. While they work, show the screen.
             if e.code != "agent_not_idle":
                 raise
+            if verify:
+                verify()
             read = self.call("agent.read", {"target": target, "source": "visible"} | fmt, 5).get("read")
         if not isinstance(read, dict) or not isinstance(read.get("text"), str):
             raise HerdrError.from_code("herdr_invalid", self.messages)

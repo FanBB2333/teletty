@@ -7,6 +7,7 @@ import os
 import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -16,7 +17,7 @@ from uuid import uuid4
 
 from .config import (
     APP_NAME, BINARY_DIRS, BUFFER_PREFIX, COLS, DAEMON, DAEMON_LOG, DEFAULT_MESSAGES,
-    IDENTITY_OPTION, READY_TIMEOUT, ROWS, SHIM_EXCLUSIONS, SOCKET_FILE, TMUX, TMUX_CONFIG,
+    IDENTITY_OPTION, READY_TIMEOUT, ROWS, SHIM_EXCLUSIONS, SOCKET_FILE, TMUX_CONFIG,
     TMUX_PLACEHOLDER, Messages, TelettyError,
 )
 from .herdr import Herdr, HerdrError
@@ -59,6 +60,10 @@ def binary(name: str, explicit: str = "", exclude=SHIM_EXCLUSIONS) -> str | None
 
 class TerminalBackend(ABC):
     messages = DEFAULT_MESSAGES
+    host_socket: str | None = None
+
+    def registry_status(self, handle: dict) -> str:
+        return "running" if self.alive(handle) else "exited"
 
     @property
     def typing(self) -> bool:
@@ -104,10 +109,16 @@ class TerminalBackend(ABC):
 
 class TmuxBackend(TerminalBackend):
     def __init__(self, executable: str | None, socket: str, runner=None, identity_option=IDENTITY_OPTION,
-                 config=None, *, buffer_prefix=BUFFER_PREFIX, messages: Messages = DEFAULT_MESSAGES):
+                 config=None, *, buffer_prefix=BUFFER_PREFIX, messages: Messages = DEFAULT_MESSAGES, attach_executable=None):
         self.executable, self.socket, self.runner = executable, socket, runner
         self.identity_option, self.config = identity_option, os.fspath(config or TMUX_CONFIG)
         self.buffer_prefix, self.messages = buffer_prefix, messages
+        self.attach_executable = attach_executable
+
+    @property
+    def host_socket(self):
+        directory = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}"
+        return str((directory / self.socket).resolve())
 
     def availability(self):
         return {"ok": bool(self.executable), "note": "" if self.executable else self.messages("tmux_missing")}
@@ -122,24 +133,54 @@ class TmuxBackend(TerminalBackend):
                 [self.executable, "-L", self.socket, "-f", self.config, *arguments],
                 input=input, capture_output=True, text=True, timeout=10)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            raise BackendError.from_code("tmux_failed", self.messages, error=exc) from exc
+            label = "tmux_exec_failed" if "tmux_exec_failed" in self.messages.overrides else "tmux_failed"
+            raise BackendError(self.messages(label, error=exc), "tmux_failed") from exc
         if check and r.returncode:
             raise BackendError.from_code("tmux_failed", self.messages, error=r.stderr.strip())
         return r
 
+    def has_session(self, name):
+        return self.call("has-session", "-t", "=" + name, check=False).returncode == 0
+
+    @staticmethod
+    def _env_args(env):
+        return [arg for k, v in env.items() for arg in ("-e", f"{k}={v}")]
+
+    def launch_session(self, name, command, *, cwd, env):
+        """Launch a detached named session using the caller's shell command."""
+        result = self.call("new-session", "-d", "-s", name, "-x", str(COLS), "-y", str(ROWS),
+                           "-c", cwd, *self._env_args(env), "--", command, check=False)
+        if result.returncode:
+            raise BackendError.from_code("tmux_launch_failed", self.messages, error=result.stderr.strip())
+
+    def capture_session(self, name):
+        # The colon selects the active pane of this exact session, even when
+        # another window in the tmux server happens to have the same name.
+        return self.call("capture-pane", "-p", "-t", "=" + name + ":").stdout
+
+    def session_text(self, name, text):
+        self.call("send-keys", "-t", "=" + name + ":", "-l", "--", text)
+
+    def session_keys(self, name, keys):
+        self.call("send-keys", "-t", "=" + name + ":", "--", *[TMUX_KEYS.get(k, k) for k in keys])
+
+    def kill_session(self, name):
+        r = self.call("kill-session", "-t", "=" + name, check=False)
+        if r.returncode and self.has_session(name):
+            raise BackendError.from_code("tmux_failed", self.messages, error=r.stderr.strip())
+
     def open(self, spec):
         session = spec["session"]
-        exists = self.call("has-session", "-t", "=" + session, check=False).returncode == 0
-        args = ["new-window", "-t", session + ":"] if exists else [
+        args = ["new-window", "-t", "=" + session + ":"] if self.has_session(session) else [
             "new-session", "-s", session, "-x", str(COLS), "-y", str(ROWS)]
         args += ["-d", "-n", spec["name"], "-P", "-F", "#{window_id} #{pane_id}", "-c", spec["cwd"]]
-        env = [arg for k, v in spec["env"].items() for arg in ("-e", f"{k}={v}")]
+        env = self._env_args(spec["env"])
         # Enable remain-on-exit before exec so even a failed launch stays readable.
         result = self.call(*args, *env, *TMUX_PLACEHOLDER)
         try:
             window, pane = result.stdout.strip().split()
         except ValueError as exc:
-            raise BackendError.from_code("tmux_invalid", self.messages) from exc
+            raise BackendError.from_code("tmux_invalid", self.messages, error=exc) from exc
         handle = {"session": session, "window": window, "pane": pane, "identity": uuid4().hex}
         try:
             self.call("set-option", "-p", "-t", pane, self.identity_option, handle["identity"])
@@ -150,13 +191,15 @@ class TmuxBackend(TerminalBackend):
                 argv = [shlex.quote(argv[0])]
             self.call("respawn-pane", "-k", "-t", pane, "-c", spec["cwd"], *env, "--", *argv)
         except Exception:
-            self.call("kill-window", "-t", window, check=False)
+            self.call("kill-pane", "-t", pane, check=False)
             raise
         return handle
 
-    def identity(self, handle):
+    def identity(self, handle, *, check_host=False):
         fmt = "#{pane_dead} #{window_id} #{session_name} #{" + self.identity_option + "}"
         r = self.call("display-message", "-p", "-t", handle["pane"], fmt, check=False)
+        if r.returncode and check_host:
+            self.call("list-sessions", "-F", "#{session_id}")
         values = r.stdout.strip().split(maxsplit=2)
         if len(values) == 3 and r.returncode == 0:
             session, _, identity = values[2].rpartition(" ")
@@ -166,6 +209,9 @@ class TmuxBackend(TerminalBackend):
 
     def alive(self, handle):
         return self.identity(handle) == "0"
+
+    def registry_status(self, handle):
+        return "running" if self.identity(handle, check_host=True) == "0" else "exited"
 
     def _capture(self, handle, history, colours):
         if self.identity(handle) is None:
@@ -217,16 +263,29 @@ class TmuxBackend(TerminalBackend):
     def close(self, handle):
         if self.identity(handle) is None:
             return
-        r = self.call("kill-window", "-t", handle["window"], check=False)
-        if r.returncode and self.alive(handle):
-            raise BackendError.from_code("tmux_failed", self.messages, error=r.stderr.strip())
+        r = self.call("kill-pane", "-t", handle["pane"], check=False)
+        if r.returncode and self.identity(handle) is not None:
+            label = "tmux_close_failed" if "tmux_close_failed" in self.messages.overrides else "tmux_failed"
+            raise BackendError(self.messages(label, error=r.stderr.strip()), "tmux_failed")
 
     def attach(self, handle):
-        target = f"{handle['session']}:{handle['window']}"
-        return shlex.join([TMUX, "-L", self.socket, "attach", "-t", target])
+        return self.attach_session(handle["session"], handle["window"])
+
+    def attach_session(self, name, window=None):
+        executable = self.attach_executable or self.executable
+        if not executable:
+            return None
+        target = "=" + name + (":" + window if window else "")
+        return shlex.join([os.fspath(executable), "-L", self.socket, "attach", "-t", target])
 
 
 class HerdrBackend(TerminalBackend):
+    typing = False
+
+    @property
+    def host_socket(self):
+        return str(self.client.path.resolve())
+
     def __init__(self, client: Herdr, ready_timeout=READY_TIMEOUT, *, messages=None):
         self.client, self.ready_timeout = client, ready_timeout
         self.messages = getattr(client, "messages", DEFAULT_MESSAGES) if messages is None else messages
@@ -300,16 +359,21 @@ class HerdrBackend(TerminalBackend):
             raise
         return handle
 
-    def state(self, handle):
-        exited = {"status": "exited", "seq": None, "since": None}
+    def _agent(self, handle):
         try:
             agent = self.client.get(handle["pane"])
         except HerdrError as exc:
             if exc.code in ("agent_not_found", "pane_not_found"):
-                return exited
+                return None
             raise
         if handle.get("terminal") and handle["terminal"] != agent["terminal_id"]:
-            return exited
+            return None
+        return agent
+
+    def state(self, handle):
+        agent = self._agent(handle)
+        if agent is None:
+            return {"status": "exited", "seq": None, "since": None}
         return {"status": agent["agent_status"], "seq": agent.get("completion_seq") or 0, "since": None,
                 "session": agent.get("agent_session"), "ready": agent.get("interactive_ready"),
                 "terminal": agent["terminal_id"]}
@@ -317,10 +381,15 @@ class HerdrBackend(TerminalBackend):
     def alive(self, handle):
         return self.state(handle)["status"] != "exited"
 
+    def _verify(self, handle):
+        if handle.get("terminal") and self._agent(handle) is None:
+            raise BackendError.from_code("terminal_exited", self.messages)
+
     def screen(self, handle, colours=False):
-        return self.client.read(handle["pane"], colours=colours)
+        return self.client.read(handle["pane"], colours=colours, verify=lambda: self._verify(handle))
 
     def glance(self, handle):
+        self._verify(handle)
         read = self.client.call("agent.read", {"target": handle["pane"], "source": "visible"}).get("read")
         if not isinstance(read, dict) or not isinstance(read.get("text"), str):
             raise HerdrError.from_code("herdr_invalid", self.messages)
@@ -337,11 +406,17 @@ class HerdrBackend(TerminalBackend):
         self.client.keys(handle["pane"], keys)
 
     def close(self, handle):
+        if handle.get("terminal") and self._agent(handle) is None:
+            return
         try:
             self.client.call("tab.close", {"tab_id": handle["tab"]})
         except HerdrError as exc:
             if exc.code != "tab_not_found":
                 raise
+
+    def type(self, handle, text, paste=False):
+        self._verify(handle)
+        super().type(handle, text, paste)
 
     def attach(self, handle):
         return self.messages("herdr_attach", **handle)
@@ -349,17 +424,22 @@ class HerdrBackend(TerminalBackend):
 
 def ptyd_socket(data_dir: Path, namespace=APP_NAME, *, messages=DEFAULT_MESSAGES) -> Path:
     path = Path(data_dir).absolute() / SOCKET_FILE
-    if len(str(path)) < 100:
+    capacity = 108 if sys.platform.startswith("linux") else 104
+    if len(str(path)) < 100 and len(os.fsencode(path)) < capacity:
         return path
     if not namespace or namespace in (".", "..") or Path(namespace).name != namespace:
         raise BackendError.from_code("bad_namespace", messages)
     short = Path(tempfile.gettempdir()) / f"{namespace}-{os.getuid()}"
     short.mkdir(mode=0o700, exist_ok=True)
-    return short / (hashlib.sha256(str(path).encode()).hexdigest()[:16] + ".sock")
+    return short / (hashlib.sha256(str(path).encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".sock")
 
 
 class HeadlessBackend(TerminalBackend):
     """A stateless client. Only open() may start a missing daemon."""
+
+    @property
+    def host_socket(self):
+        return str(self.path.resolve())
 
     def __init__(self, data_dir: Path, cols=COLS, rows=ROWS, namespace=APP_NAME, daemon=DAEMON,
                  daemon_args=(), *, term_name=None, exit_note=None, messages: Messages = DEFAULT_MESSAGES):
@@ -423,7 +503,8 @@ class HeadlessBackend(TerminalBackend):
                                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=10, check=False, env=env)
             except (OSError, subprocess.TimeoutExpired) as exc:
-                raise BackendError.from_code("daemon_start", self.messages, path=log) from exc
+                label = "daemon_exec_failed" if "daemon_exec_failed" in self.messages.overrides else "daemon_start"
+                raise BackendError(self.messages(label, path=log, error=exc), "daemon_start") from exc
             end = time.monotonic() + 5
             while True:
                 try:
@@ -440,15 +521,25 @@ class HeadlessBackend(TerminalBackend):
         r = self._call("open", argv=spec["argv"], cwd=spec["cwd"], env=env, name=spec["name"], cols=self.cols, rows=self.rows)
         return {"id": r["id"], "pid": r["pid"], "session": spec["session"], "name": spec["name"]}
 
-    def state(self, handle):
+    def _state(self, handle, *, check_host):
         try:
-            alive = self._call("state", id=handle["id"])["alive"]
-        except Stopped:
-            alive = False
-        return {"status": None if alive else "exited", "seq": None, "since": None}
+            reply = self._call("state", id=handle["id"])
+        except Stopped as exc:
+            if check_host and exc.code == "daemon_stopped":
+                raise
+            reply = {"alive": False}
+        if "error" in reply:
+            return {"status": "failed", "seq": None, "since": None, "error": reply["error"]}
+        return {"status": None if reply["alive"] else "exited", "seq": None, "since": None}
+
+    def state(self, handle):
+        return self._state(handle, check_host=False)
+
+    def registry_status(self, handle):
+        return self._state(handle, check_host=True)["status"] or "running"
 
     def alive(self, handle):
-        return self.state(handle)["status"] != "exited"
+        return self.state(handle)["status"] is None
 
     def _operation(self, handle, op, **params):
         try:

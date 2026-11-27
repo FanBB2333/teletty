@@ -42,6 +42,7 @@ class Term:
         self.timed: list[tuple[float, bytes]] = []
         self.started = self.output_at = time.time()
         self.bytes, self.code, self.alive, self.reading = 0, None, True, True
+        self.error: str | None = None
         argv, cwd = [str(a) for a in spec['argv']], str(spec.get('cwd') or os.path.expanduser('~'))
         if not argv or not argv[0]:
             raise TelettyError.from_code('bad_argv', messages)
@@ -65,9 +66,12 @@ class Term:
         os.set_blocking(fd, False)
 
     def state(self) -> dict:
-        return {'id': self.id, 'name': self.name, 'pid': self.pid, 'alive': self.alive, 'code': self.code,
-                'started': self.started, 'output_at': self.output_at, 'bytes': self.bytes,
-                'bracketed': 2004 in self.screen.modes, 'title': self.screen.title}
+        state = {'id': self.id, 'name': self.name, 'pid': self.pid, 'alive': self.alive and self.error is None,
+                 'code': self.code, 'started': self.started, 'output_at': self.output_at, 'bytes': self.bytes,
+                 'bracketed': 2004 in self.screen.modes, 'title': self.screen.title}
+        if self.error is not None:
+            state['error'] = self.error
+        return state
 
     def read(self) -> bool:
         """Take what the CLI wrote. False once nothing will come any more."""
@@ -85,7 +89,25 @@ class Term:
     def got(self, data: bytes) -> None:
         self.bytes += len(data)
         self.output_at = time.time()
-        self.screen.feed(data)
+        self.decode(data)
+
+    def decode(self, data: bytes) -> None:
+        if self.error is not None:
+            return
+        try:
+            self.screen.feed(data)
+        except Exception:
+            # Drain the PTY without decoding further. The child still belongs to
+            # this entry until it exits or the owner explicitly closes it.
+            self.error = self.messages('decode_failed')
+            self.out.clear()
+            self.timed.clear()
+
+    def text(self, history: bool, colours: bool) -> str:
+        text = self.screen.text(history=history, colours=colours)
+        if self.error is not None:
+            return '\n'.join(filter(None, (text.rstrip('\n'), self.error)))
+        return text
 
     def flush(self) -> None:
         now = time.monotonic()
@@ -106,14 +128,14 @@ class Term:
         self.timed.extend((start + i * gap, c) for i, c in enumerate(chunks))
 
     def paste(self, text: str, enter: bool) -> None:
-        if not self.alive:
+        if not self.alive or self.error is not None:
             raise Gone.from_code('terminal_exited', self.messages)
         body = text.replace('\r\n', '\n')  # line feeds stay line feeds, as with `tmux paste-buffer -r`
         data = ('\x1b[200~' + body.replace('\x1b[201~', '') + '\x1b[201~') if 2004 in self.screen.modes else body
         self.schedule([data.encode()] + ([b'\r'] if enter else []), PASTE_GAP)
 
     def keys(self, keys: list[str]) -> None:
-        if not self.alive:
+        if not self.alive or self.error is not None:
             raise Gone.from_code('terminal_exited', self.messages)
         app = 1 in self.screen.modes  # application cursor keys
         chunks = [pty_bytes(key, app, self.messages) for key in keys]
@@ -127,6 +149,7 @@ class Term:
         except ChildProcessError:
             pid, status = self.pid, 0
         if pid:
+            self.alive, self.code = False, os.waitstatus_to_exitcode(status) if status else 0
             for _ in range(64):  # what it wrote just before it ended; a process it left behind may still hold the terminal
                 try:
                     data = os.read(self.fd, 65536) if self.reading else b''
@@ -135,9 +158,8 @@ class Term:
                 if not data:
                     break
                 self.got(data)
-            self.alive, self.code = False, os.waitstatus_to_exitcode(status) if status else 0
             note = self.exit_note.replace('{code}', str(self.code))
-            self.screen.feed(f'\r\n{note}\r\n'.encode())
+            self.decode(f'\r\n{note}\r\n'.encode())
 
     def signal(self, sig: int) -> None:
         if not self.alive:
@@ -279,7 +301,7 @@ class Daemon:
         if op == 'state':
             return t.state()
         if op == 'screen':
-            return t.state() | {'text': t.screen.text(history=bool(req.get('history')), colours=bool(req.get('colours')))}
+            return t.state() | {'text': t.text(history=bool(req.get('history')), colours=bool(req.get('colours')))}
         if op == 'paste':
             t.paste(str(req.get('text') or ''), bool(req.get('enter')))
             return {}

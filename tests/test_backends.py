@@ -11,6 +11,33 @@ from teletty.backends import BackendError, HeadlessBackend, TmuxBackend, binary
 from .conftest import KEY_BYTES, eventually, spec
 
 
+def test_tmux_close_preserves_user_split(tmux, short_dir):
+    handle = tmux.open(spec(short_dir))
+    extra = tmux.call("split-window", "-dP", "-F", "#{pane_id}", "-t", handle["pane"], "/bin/sleep", "60").stdout.strip()
+    tmux.close(handle | {"identity": "stale"})
+    assert tmux.alive(handle)
+    tmux.close(handle)
+    assert tmux.call("list-panes", "-t", handle["window"], "-F", "#{pane_id}").stdout.splitlines() == [extra]
+
+
+def test_exact_session_targets(tmux, short_dir):
+    cmd = shlex.join(spec(short_dir)["argv"])
+    tmux.launch_session("pi-10", cmd, cwd=short_dir, env={})
+    assert tmux.has_session("pi-10") and not tmux.has_session("pi-1")
+    eventually(lambda: "ready ✓" in tmux.capture_session("pi-10"))
+    for op in (tmux.capture_session, lambda name: tmux.session_text(name, "wrong"),
+               lambda name: tmux.session_keys(name, ["enter"])):
+        with pytest.raises(BackendError):
+            op("pi-1")
+    tmux.kill_session("pi-1")  # a session that is already gone counts as closed
+    assert tmux.has_session("pi-10")
+    tmux.session_text("pi-10", "-literal;")
+    tmux.session_keys("pi-10", ["enter"])
+    eventually(lambda: "reply -literal;" in tmux.capture_session("pi-10"))
+    tmux.kill_session("pi-10")
+    assert not tmux.has_session("pi-10")
+
+
 def test_interactive_transport(transport, short_dir):
     startup = short_dir / "startup.json"
     handle = transport.open(spec(short_dir, "--startup", startup) | {"env": {"TEST_VALUE": "first"}})
@@ -87,9 +114,13 @@ def test_binary_exclusions_and_symlinks(tmp_path, monkeypatch):
         exe.chmod(0o755)
     (real / "alias").symlink_to(shim / "tool")
     monkeypatch.setenv("PATH", os.pathsep.join(map(str, (shim, real))))
-    assert binary("tool") == str(real / "tool")
-    assert binary("tool", str(shim / "tool")) is None
-    assert binary("alias") is None
+    assert binary("tool") == binary("tool", str(shim / "tool")) == str(shim / "tool")
+    assert binary("alias") == str(real / "alias")
+    assert binary("alias", exclude=(".app/",)) is None
+    from teletty import Fleet, Settings
+    settings = Settings(data_dir=tmp_path, tmux_executable=str(shim / "tool"), tmux_socket="test")
+    backend = Fleet.from_settings(settings).backends["tmux"]
+    assert shlex.split(backend.attach({"session": "pi-1", "window": "@0"}))[0] == str(shim / "tool")
     assert binary("tool", exclude=()) == str(shim / "tool")
     assert binary("tool", exclude=lambda path: "cmux.app" in path.parts) == str(real / "tool")
 
@@ -139,3 +170,43 @@ def test_transport_keys_and_literal_punctuation(transport, short_dir):
         eventually(lambda: capture.read_bytes() == expected + b"a literal;")
     finally:
         transport.close(handle)
+
+
+def test_tmux_can_report_raw_close_and_exec_errors(monkeypatch):
+    from subprocess import CompletedProcess
+    from teletty import Messages
+
+    messages = Messages({"tmux_failed": "command: {error}", "tmux_close_failed": "{error}", "tmux_exec_failed": "{error}"})
+    def runner(*args, input=None):
+        if args[0] == "absent":
+            raise FileNotFoundError("missing")
+        return CompletedProcess(args, 1, "", " refused\n")
+    backend = TmuxBackend("tmux", "fixture", runner, messages=messages)
+    monkeypatch.setattr(backend, "identity", lambda _: "0")
+    for operation, detail in [(lambda: backend.call("command"), "command: refused"),
+                              (lambda: backend.close({"window": "@1", "pane": "%1"}), "refused"),
+                              (lambda: backend.call("absent"), "missing")]:
+        with pytest.raises(BackendError) as exc:
+            operation()
+        assert (exc.value.code, str(exc.value)) == ("tmux_failed", detail)
+
+
+def test_transport_startup_errors_keep_the_original_detail(short_dir):
+    from subprocess import CompletedProcess
+    from teletty import Messages
+
+    def runner(*args, input=None):
+        return CompletedProcess(args, 0, "", "")
+
+    tmux = TmuxBackend("tmux", "fixture", runner, messages=Messages({"tmux_invalid": "{error}"}))
+    with pytest.raises(BackendError) as error:
+        tmux.open(spec(short_dir))
+    assert error.value.code == "tmux_invalid"
+    assert str(error.value) == str(error.value.__cause__)
+
+    headless = HeadlessBackend(short_dir, daemon=(str(short_dir / "missing"),),
+                               messages=Messages({"daemon_exec_failed": "{error}"}))
+    with pytest.raises(BackendError) as error:
+        headless.ensure()
+    assert error.value.code == "daemon_start"
+    assert str(error.value) == str(error.value.__cause__)

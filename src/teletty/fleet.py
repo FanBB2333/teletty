@@ -110,8 +110,16 @@ class Fleet:
     def _restore_group(self, record: dict) -> None:
         backend = self.backends.get(record.get("backend"))
         handle = record.get("handle")
-        if isinstance(backend, HerdrBackend) and isinstance(handle, dict) and handle.get("session") and handle.get("workspace"):
+        if (isinstance(backend, HerdrBackend) and self._same_host(record, backend)
+                and isinstance(handle, dict) and handle.get("session") and handle.get("workspace")):
             backend.workspaces[handle["session"]] = handle["workspace"]
+
+    @staticmethod
+    def _host(name: str, backend: TerminalBackend) -> dict:
+        return {"backend": name, "socket": getattr(backend, "host_socket", None)}
+
+    def _same_host(self, record: dict, backend: TerminalBackend) -> bool:
+        return record.get("host") is None or record["host"] == self._host(record["backend"], backend)
 
     def reconnect(self) -> dict:
         """Check the original handles independently. A host outage never triggers a new launch."""
@@ -154,15 +162,29 @@ class Fleet:
     def _terminal(self, record: dict) -> Terminal:
         if not isinstance(record.get("handle"), dict) or not isinstance(record.get("backend"), str):
             raise TelettyError.from_code("invalid_handle", self.messages, id=record["id"])
-        return Terminal(self._backend(record["backend"]), record["handle"], messages=self.messages)
+        backend = self._backend(record["backend"])
+        if not self._same_host(record, backend):
+            host = record["host"]
+            if not isinstance(host, dict) or "socket" not in host:
+                raise TelettyError.from_code("invalid_handle", self.messages, id=record["id"])
+            raise TelettyError.from_code("different_host", self.messages, socket=host["socket"])
+        return Terminal(backend, record["handle"], messages=self.messages)
 
-    def _info(self, record: dict) -> dict:
-        terminal = self._terminal(record)
-        return {k: record[k] for k in ("id", "name", "backend", "cwd", "argv", "created")} | {
-            "status": "running" if terminal.alive() else "exited",
-            "typing": getattr(terminal.backend, "typing", callable(getattr(terminal.backend, "type", None))),
-            "attach": terminal.attach(),
-        }
+    def _info(self, record: dict, *, opening=False) -> dict:
+        info = {k: record[k] for k in ("id", "name", "backend", "cwd", "argv", "created")}
+        try:
+            terminal = self._terminal(record)
+            backend = terminal.backend
+            if hasattr(backend, "registry_status"):
+                status = backend.registry_status(terminal.handle)
+            else:
+                status = "running" if terminal.alive() else "exited"
+            return info | {"status": status, "typing": getattr(backend, "typing", callable(getattr(backend, "type", None))),
+                           "attach": terminal.attach()}
+        except Exception as exc:
+            if opening:
+                raise
+            return info | {"status": "unavailable", "error": str(exc), "typing": False, "attach": None}
 
     def open(self, argv: Sequence[str], name: str | None = None, cwd: str | Path | None = None,
              env: Mapping[str, str] | None = None, backend: str | None = None) -> dict:
@@ -181,11 +203,12 @@ class Fleet:
         id = uuid4().hex
         name = name or Path(argv[0]).name
         spec = {"session": id, "name": name, "cwd": str(directory), "argv": list(argv), "env": dict(env or {})}
+        host = self._host(backend_name, transport)
         handle = transport.open(spec)
         record = {"id": id, "name": name, "backend": backend_name, "cwd": str(directory), "argv": list(argv),
-                  "created": datetime.now(timezone.utc).isoformat(), "handle": handle}
+                  "created": datetime.now(timezone.utc).isoformat(), "handle": handle, "host": host}
         try:
-            info = self._info(record)
+            info = self._info(record, opening=True)
             self.store.put(record)
         except Exception:
             transport.close(handle)

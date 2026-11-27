@@ -23,7 +23,7 @@ TMUX = "tmux"
 TMUX_CONFIG = os.devnull
 TMUX_PLACEHOLDER = ("/bin/sleep", "60")
 BUFFER_PREFIX = APP_NAME + "-"
-SHIM_EXCLUSIONS = (".app/", "cmux-cli-shims")
+SHIM_EXCLUSIONS: tuple[str, ...] = ()
 BINARY_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 HERDR_SOCKET = Path("~/.config/herdr/herdr.sock")
 HERDR_ENABLED, HERDR_TIMEOUT, READY_TIMEOUT = True, 2.0, 20.0
@@ -41,6 +41,7 @@ ENGLISH = {
     "bad_namespace": "The socket namespace must be a single directory name.",
     "unknown_backend": "Unknown backend: {backend}",
     "backend_unavailable": "This backend is unavailable.",
+    "different_host": "This terminal is on another host ({socket}).",
     "terminal_not_found": "Terminal not found: {id}",
     "invalid_handle": "Invalid stored handle for terminal {id}.",
     "terminal_exited": "The terminal session has exited.",
@@ -48,7 +49,10 @@ ENGLISH = {
     "stale_prompt": "The dialog has changed. Read the screen again.",
     "bad_option": "The selected option is out of range.",
     "tmux_missing": "The tmux executable was not found.",
+    "tmux_launch_failed": "Could not start the tmux session: {error}",
     "tmux_failed": "tmux failed: {error}",
+    "tmux_exec_failed": "tmux failed: {error}",
+    "tmux_close_failed": "tmux failed: {error}",
     "tmux_invalid": "tmux did not return a window and pane ID.",
     "pty_unavailable": "Pseudo-terminals are unavailable on this system.",
     "daemon_stopped": "The headless daemon is not running.",
@@ -57,7 +61,9 @@ ENGLISH = {
     "daemon_failed": "The headless daemon could not complete the operation.",
     "daemon_detail": "{error}",
     "daemon_start": "Could not start the headless daemon. See {path}.",
+    "daemon_exec_failed": "Could not start the headless daemon. See {path}.",
     "launch_failed": "Could not start {executable}: {error}",
+    "decode_failed": "[terminal output could not be decoded]",
     "unknown_operation": "Unknown operation: {op}",
     "store_read": "Could not read the terminal store at {path}: {error}",
     "store_write": "Could not write the terminal store at {path}: {error}",
@@ -68,6 +74,7 @@ ENGLISH = {
     "herdr_disabled": "The herdr connection is disabled.",
     "herdr_unavailable": "Could not connect to herdr.",
     "herdr_failed": "herdr could not complete the operation ({host_code}).",
+    "herdr_unknown_code": "herdr_failed",
     "agent_blocked": "The terminal is waiting for a dialog answer.",
     "agent_not_found": "The terminal session was not found.",
     "pane_not_found": "The terminal pane was not found.",

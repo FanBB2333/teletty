@@ -65,11 +65,8 @@ def headless(short_dir):
         stop_private_daemon(backend)
 
 
-@pytest.fixture(params=["tmux", "headless"])
-def transport(request, short_dir):
-    if request.param == "headless":
-        yield request.getfixturevalue("headless")
-        return
+@pytest.fixture
+def tmux(short_dir):
     exe = shutil.which("tmux")
     if not exe:
         pytest.skip("tmux is not installed")
@@ -81,3 +78,8 @@ def transport(request, short_dir):
         yield backend
     finally:
         subprocess.run([exe, "-L", socket, "-f", str(conf), "kill-server"], capture_output=True)
+
+
+@pytest.fixture(params=["tmux", "headless"])
+def transport(request):
+    return request.getfixturevalue(request.param)

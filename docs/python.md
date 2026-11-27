@@ -37,7 +37,7 @@ from teletty.http import packed, router
 }
 ```
 
-`created` is a UTC ISO 8601 timestamp. `status` is `running` or `exited`. `typing` describes direct input support. `attach` is a shell-quoted tmux attach command, a herdr workspace/tab description, or `None` for headless. Host outages propagate as errors when the host cannot establish status. A missing headless daemon or missing terminal identity reports `exited`.
+`created` is a UTC ISO 8601 timestamp. `status` is `running`, `exited`, `failed` after a decoder failure, or `unavailable` when the fleet cannot reach the stored host. An unavailable entry includes its own `error`, sets `typing` to false and has no attach command. For available entries, `typing` describes direct input support and `attach` gives the tmux command, herdr workspace/tab description, or `None` for headless.
 
 A `Store` implements four synchronous methods.
 
@@ -48,7 +48,7 @@ def put(self, record: dict) -> None: ...
 def delete(self, id: str) -> None: ...
 ```
 
-Records contain `id`, `name`, `backend`, `cwd`, `argv`, `created`, and the opaque `handle`. The launch environment is used only at launch. Status and attach information are computed when requested. Custom stores should preserve the handle exactly as supplied.
+Records contain `id`, `name`, `backend`, `cwd`, `argv`, `created`, the opaque `handle`, and a `host` object with the backend name and socket. A host mismatch leaves the record available for reconnection under the original settings. Older records use the configured host. Custom stores should preserve the handle and host as supplied. The launch environment is used only at launch.
 
 `JsonStore(path)` stores a JSON object keyed by ID. The default path is `<data_dir>/terminals.json`. A writer locks a separate `.lock` file, rereads the latest registry, flushes and syncs a private temporary file in the same directory, and replaces the registry atomically. Independent CLI and server processes see each other's completed writes. An unreadable or malformed registry raises an error. Opening a terminal and updating the file span two systems. A reported write failure closes the newly opened terminal, though abruptly killing the opener between host creation and persistence can leave an unregistered terminal.
 
@@ -61,7 +61,7 @@ Construct `Terminal(backend, handle, *, messages=...)` with a handle you already
 | `screen(history=False, styled=False)` | Read the visible screen. Enable history to include scrollback. A plain result has only `text`. |
 | `preview()` | Read a visible styled screen. Equivalent to `screen(styled=True)`. |
 | `prompt()` | Parse the current visible screen into a dialog, or return `None`. |
-| `answer(digest, option)` | Reread the visible dialog of the live terminal, check the digest, then send the zero-based choice as keys. |
+| `answer(digest, option, *, live=None)` | Reread the visible dialog, check the digest, then send the zero-based choice as keys. Pass a known liveness value when the host already checked the handle. |
 | `keys(names)` | Send a list of 1–32 public key names. |
 | `type(text, paste=False)` | Type literal text. Set `paste=True` for one paste. Both leave Enter to the caller. |
 | `submit(text)` | Submit a message. Headless and tmux paste the text and send Enter. Herdr uses its prompt operation. |
@@ -132,17 +132,23 @@ A launch spec contains `session`, `name`, `cwd`, `argv`, and `env`. Herdr also a
 
 Tmux starts a placeholder running `/bin/sleep 60`, sets the pane identity and `remain-on-exit`, then uses `respawn-pane -k` with the requested arguments and environment. History uses `capture-pane -J -S -1500`. Submit uses a unique named buffer, `paste-buffer -p -r -d`, and `send-keys Enter`.
 
-Headless and tmux return `{status, seq, since}` from `state()`, where `status` is `None` while live or `"exited"`, and both other fields are `None`. Live herdr state includes the host status, completion sequence, `since`, `session`, `ready`, and `terminal`. The client checks a stored terminal ID before sending input to the pane. Temporary host outages are distinguishable from a missing agent.
+Closing a managed tmux handle removes only its verified pane. For programs with existing named sessions, `TmuxBackend` provides `has_session(name)`, `launch_session(name, command, cwd=..., env=...)`, `capture_session(name)`, `session_text(name, text)`, `session_keys(name, keys)`, `attach_session(name)` and `kill_session(name)`. Each operation on an existing session uses an exact session target.
 
-`binary(name, explicit="", exclude=...)` searches executable paths and checks both lexical and resolved paths. The default skips paths containing `.app/` or `cmux-cli-shims`, case insensitively. Pass an empty tuple to allow all shims, other substrings, or a predicate taking a `Path` and returning true for an excluded executable.
+Headless and tmux return `{status, seq, since}` from `state()`. Status is `None` while live or `"exited"` after exit. A headless decoder failure gives `"failed"` and an `error` message. Live herdr state includes the host status, completion sequence, `since`, `session`, `ready`, and `terminal`. Herdr checks its stored terminal ID before reading, sending input or closing the tab.
+
+`binary(name, explicit="", exclude=())` accepts all executable locations by default. An application can exclude case-insensitive substrings or pass a predicate on a `Path`. Both lexical and resolved paths are checked. The standalone tmux attach command uses the resolved executable.
 
 ### The headless wire protocol
 
 Run `python -m teletty.ptyd SOCKET [--log FILE] [--foreground] [--term-name NAME] [--exit-note TEXT]` or use `teletty ptyd` with the same arguments. The exit note accepts the literal placeholder `{code}`. The daemon keeps final output from exited programs until explicit close and exits after 600 seconds without entries or pending kills.
 
-`ptyd_socket(data_dir, namespace="teletty")` returns the absolute `<data_dir>/ptyd.sock`. When that path is at least 100 characters long, it returns `<tmpdir>/<namespace>-<uid>/<digest>.sock`, where `digest` is the first 16 hex characters of SHA-256 of the absolute socket path encoded as UTF-8. The daemon locks `<socket>.lock` before replacing a stale socket.
+`ptyd_socket(data_dir, namespace="teletty")` returns the absolute `<data_dir>/ptyd.sock` when it is under 100 characters and its encoded pathname fits with a terminating NUL in 104 bytes on macOS or 108 on Linux. Otherwise it returns `<tmpdir>/<namespace>-<uid>/<digest>.sock`, where `digest` is the first 16 hex characters of SHA-256 of the absolute socket path encoded as UTF-8. The daemon locks `<socket>.lock` before replacing a stale socket.
 
 Each operation uses a fresh Unix stream connection, one UTF-8 JSON request followed by LF, and one JSON response followed by LF. Responses merge the listed result fields with `{"ok":true}`. State fields are at the top level.
+
+The wire protocol matches Papertown's for well-formed requests. Malformed requests use teletty's error text.
+
+A decoder failure freezes that terminal's screen, appends a diagnostic line and rejects subsequent input. The daemon continues to drain its PTY and supervise its child until the child exits or the owner closes the terminal.
 
 | `op` | Request fields | Success fields |
 | --- | --- | --- |
@@ -185,7 +191,7 @@ For an existing FastAPI application use `app.include_router(router(fleet, token=
 | `POST /api/terminals/{id}/prompt` | `{"digest":"…","option":0}`, zero-based integer | `{"ok":true}` |
 | `DELETE /api/terminals/{id}` | — | `{"ok":true}` |
 
-`packed(request, data)` returns compact UTF-8 JSON. When the uncompressed body reaches 4096 bytes and the client accepts gzip, it uses compression level 5 and sends `Content-Encoding: gzip` and `Vary: Accept-Encoding`.
+`packed(request, data)` returns compact UTF-8 JSON. When the uncompressed body reaches 4096 bytes and the client accepts gzip, it uses compression level 5 and sends `Content-Encoding: gzip` and `Vary: Accept-Encoding`. A host that negotiates compression itself can pass `compress=True` or `False`. In that mode only compressed responses get the two headers.
 
 API operation errors contain `{"detail":str,"code":str}`. Invalid credentials return 401, unknown terminal IDs return 404, and invalid request bodies or query parameters return 422. A changed or absent dialog returns 409 (`stale_prompt`). An invalid option on a matching dialog returns 400 (`bad_option`), including a boolean, a numeric string, or an out-of-range integer. Other invalid actions such as unknown keys and unsupported direct typing return 400. Registry I/O errors return 500. A headless startup/connection failure or unreachable herdr host can return 503.
 
@@ -204,14 +210,14 @@ API operation errors contain `{"detail":str,"code":str}`. Invalid credentials re
 | `daemon`, `daemon_args` | Current interpreter with `-m teletty.ptyd`, empty additional list |
 | `tmux_executable`, `tmux_socket`, `tmux_config` | `tmux` on PATH, `teletty`, `/dev/null` |
 | `tmux_identity_option`, `tmux_buffer_prefix` | `@teletty_id`, `teletty-` |
-| `shim_exclusions` | `[".app/", "cmux-cli-shims"]` |
+| `shim_exclusions` | `[]` |
 | `herdr_socket`, `herdr_enabled` | `~/.config/herdr/herdr.sock`, true |
 | `herdr_timeout`, `herdr_ready_timeout` | 2 and 20 seconds |
 | `messages` | English catalog |
 
 List settings accept a JSON string array or a shell-quoted argument string. The daemon receives `SOCKET --log FILE` followed by `daemon_args`. For example, use `--daemon-args='["--term-name","Fixture"]'`. Use `--no-herdr-enabled` to disable herdr. Host settings and daemon flags must refer to the same host when reopening a registry. A running daemon keeps its startup settings.
 
-All teletty-defined operation errors derive from `TelettyError`. `BackendError` covers local transports, `Stopped` identifies a missing daemon or terminal at the headless RPC boundary, and `HerdrError` preserves the host's original error code. Inspect `exc.code` for application decisions. `Messages({"stale_prompt": "Read the dialog again."})` overrides individual messages. Pass it to a fleet, terminal or transport, or supply it through `Settings`. The catalog includes labels, CLI descriptions, and error templates with named placeholders. Use a JSON object for `TELETTY_MESSAGES` or `--messages`. The complete list of keys and placeholders is in the configuration module. [English catalog](../src/teletty/config.py)
+All teletty-defined operation errors derive from `TelettyError`. `BackendError` covers local transports, `Stopped` identifies a missing daemon or terminal at the headless RPC boundary, and `HerdrError` preserves the host's original error code. Inspect `exc.code` for application decisions. `Messages({"stale_prompt": "Read the dialog again."})` overrides individual messages. Pass it to a fleet, terminal or transport, or supply it through `Settings`. The catalog includes labels, CLI descriptions, and error templates with named placeholders. A host can override `tmux_exec_failed`, `tmux_close_failed`, or `daemon_exec_failed` to display the original `{error}` for those operations. `herdr_unknown_code` supplies the displayed code when the host omits it. Use a JSON object for `TELETTY_MESSAGES` or `--messages`. The complete list of keys and placeholders is in the configuration module. [English catalog](../src/teletty/config.py)
 
 | CLI command | Effect |
 | --- | --- |

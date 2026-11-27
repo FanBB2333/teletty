@@ -8,6 +8,61 @@ from teletty.backends import BackendError, TerminalBackend
 from .conftest import eventually, fake_argv
 
 
+@pytest.mark.parametrize("name", ["headless", "tmux", "herdr"])
+def test_fleet_host_change_preserves_record(name, short_dir, request):
+    from contextlib import ExitStack
+    from teletty import Herdr, HerdrBackend, TmuxBackend
+    from .fake_herdr import FakeHerdr
+
+    store = JsonStore(short_dir / "registry")
+    with ExitStack() as cleanup:
+        if name == "herdr":
+            fixture = FakeHerdr(short_dir / "a.sock")
+            cleanup.callback(fixture.close)
+            original = HerdrBackend(Herdr(fixture.server_address))
+            other = HerdrBackend(Herdr(short_dir / "b.sock"))
+        elif name == "tmux":
+            original = request.getfixturevalue("tmux")
+            other = TmuxBackend(original.executable, original.socket + "-other", config=original.config)
+        else:
+            original = request.getfixturevalue("headless")
+            other = HeadlessBackend(short_dir / "other")
+        fleet = Fleet(store, {name: original})
+        id = fleet.open(fake_argv(), backend=name)["id"]
+        cleanup.callback(fleet.close, id)
+        record = store.get(id)
+        changed = Fleet(store, {name: other})
+        if name == "herdr":
+            assert other.workspaces == {}
+        info = changed.get(id)
+        assert info["status"] == "unavailable" and "another host" in info["error"]
+        assert changed.list() == [info] and changed.screens()[id] == {"error": info["error"]}
+        with pytest.raises(TelettyError, match="another host"):
+            changed.close(id)
+        assert store.get(id) == record and fleet.terminal(id).alive()
+        # Existing registries predate this field.
+        del record["host"]
+        store.put(record)
+        assert fleet.get(id)["status"] == "running"
+        store.put(record | {"host": None})
+        assert fleet.get(id)["status"] == "running"
+
+
+def test_tmux_socket_name_is_scoped_to_its_directory(tmux, short_dir, monkeypatch):
+    store = JsonStore(short_dir / "registry")
+    fleet = Fleet(store, {"tmux": tmux})
+    info = fleet.open(fake_argv(), backend="tmux")
+    handle = store.get(info["id"])["handle"]
+    try:
+        with monkeypatch.context() as changed:
+            changed.setenv("TMUX_TMPDIR", str(short_dir))
+            with pytest.raises(TelettyError, match="another host"):
+                Fleet(store, {"tmux": tmux}).close(info["id"])
+        assert fleet.get(info["id"])["status"] == "running"
+    finally:
+        tmux.close(handle)
+
+
 class MemoryBackend(TerminalBackend):
     typing = True
 
@@ -187,3 +242,16 @@ def test_settings_and_validation(tmp_path, monkeypatch):
         with pytest.raises(TelettyError) as exc:
             fleet.open(**params)
         assert exc.value.code == code
+
+
+def test_answer_with_known_liveness(monkeypatch):
+    backend = MemoryBackend()
+    terminal = Terminal(backend, backend.open({"session": "fixture"}))
+    backend.screens["fixture"] = "Choose?\n❯ 1. First\n  2. Second"
+    digest = terminal.prompt()["digest"]
+    monkeypatch.setattr(backend, "alive", lambda _: pytest.fail("liveness already known"))
+    terminal.answer(digest, 1, live=True)
+    monkeypatch.setattr(backend, "glance", lambda _: pytest.fail("closed terminal"))
+    with pytest.raises(TelettyError) as exc:
+        terminal.answer(digest, 0, live=False)
+    assert exc.value.code == "stale_prompt" and backend.inputs == [("keys", ["2"])]
