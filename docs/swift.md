@@ -103,7 +103,7 @@ struct StoreScreen: View {
 }
 ```
 
-The host can bind wrap, font size, follow, and keyboard visibility to its own preferences or controls. Key the view by terminal ID when switching sessions. `TerminalScreenView` starts at the bottom and follows updates while `follow` is true. With wrap disabled the screen also scrolls horizontally.
+The host can bind wrap, font size, follow, and keyboard visibility to its own preferences or controls. Key the view by terminal ID when switching sessions. `TerminalScreenView` starts at the bottom and follows updates while `follow` is true. Set `followStyleChanges: false` to follow only changes to the plain text. With wrap disabled the screen also scrolls horizontally.
 
 A store using the HTTP client can implement its send closure as follows.
 
@@ -128,14 +128,18 @@ func send(_ input: TerminalInput, to id: String, using client: TelettyClient) as
 
 Pass `ScreenLabels(loading:empty:unread:)` to either screen view. Each string has an English default. The styled screen's theme supplies its colours. `foreground` and `background` customise the plain fallback, and `focusColor` controls the full view's typing outline.
 
-`TerminalKeyGrid(labels:keycaps:enabled:background:send:)` contains the 23 public keys and a double-Escape shortcut. The `labels` dictionary customises accessibility and help text, and `keycaps` customises visible text, including keys normally drawn with SF Symbols. Both dictionaries are keyed by wire name, plus `esc2` for the two-key sequence. Its send closure receives the ordered names and can call a store directly or feed the shared typer.
+`TerminalKeyGrid(labels:keycaps:enabled:background:send:)` contains the 23 public keys and a double-Escape shortcut. The `labels` dictionary customises accessibility and help text, and `keycaps` customises visible text, including keys normally drawn with SF Symbols. Both dictionaries are keyed by wire name, plus `esc2` for the two-key sequence. `TerminalKeyGrid.keyIDs` lists those identifiers in display order. Its send closure receives the ordered names and can call a store directly or feed the shared typer.
 
 ```swift
 ScreenPreview(screen: wall.screens[id], rows: 22, labels: labels)
     .frame(height: 180)
 ```
 
-The preview fits about 80 columns into the tile and bottom-aligns the last displayed lines. The host supplies tile headers, actions, polling, and navigation.
+The preview fits about 80 columns into the tile and bottom-aligns the last displayed lines. The host supplies tile headers, actions and navigation.
+
+Keep a `ScreenWallPoller` in a `@StateObject` and call `await wall.run { try await client.screens() }` inside the view's `.task`. The interval defaults to 2.5 seconds and can be passed as a `Duration`. The poller publishes `screens` on success, retains the last screens on error and exposes the latest `error`. Cancelling the task stops polling and discards late results.
+
+`TerminalDialogState.options(for:label:)` supplies translated options with their original indexes and current marker. Pass the tapped index and displayed prompt to `submit(_:for:answer:)`. The injected async closure receives the digest and index. The state publishes the in-flight option as `submitting` and exposes submission errors for the host's own presentation.
 
 ## Build
 

@@ -23,7 +23,7 @@ public struct BackendAvailability: Codable, Sendable, Equatable {
 }
 
 public struct TerminalInfo: Codable, Sendable, Equatable, Identifiable {
-    public enum Status: String, Codable, Sendable { case running, exited }
+    public enum Status: String, Codable, Sendable { case running, exited, failed, unavailable }
     public let id: String
     public let name: String
     public let backend: String
@@ -33,9 +33,10 @@ public struct TerminalInfo: Codable, Sendable, Equatable, Identifiable {
     public let status: Status
     public let typing: Bool
     public let attach: String?
+    public let error: String?
 
     public init(id: String, name: String, backend: String, cwd: String, argv: [String], created: String,
-                status: Status, typing: Bool, attach: String? = nil) {
+                status: Status, typing: Bool, attach: String? = nil, error: String? = nil) {
         self.id = id
         self.name = name
         self.backend = backend
@@ -45,6 +46,7 @@ public struct TerminalInfo: Codable, Sendable, Equatable, Identifiable {
         self.status = status
         self.typing = typing
         self.attach = attach
+        self.error = error
     }
 }
 

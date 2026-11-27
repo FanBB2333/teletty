@@ -24,11 +24,12 @@ public struct TerminalScreenView: View {
     private let foreground: Color
     private let background: Color
     private let focusColor: Color
+    private let followStyleChanges: Bool
 
     public init(text: String? = nil, styled: StyledScreen? = nil, wrap: Bool = true, size: Double = 10,
                 follow: Bool = true, typing: Bool = false, labels: ScreenLabels = .init(),
                 foreground: Color = Color(white: 0.9), background: Color = Color(red: 0.11, green: 0.11, blue: 0.12),
-                focusColor: Color = .accentColor) {
+                focusColor: Color = .accentColor, followStyleChanges: Bool = true) {
         self.text = text
         self.styled = styled
         self.wrap = wrap
@@ -39,7 +40,11 @@ public struct TerminalScreenView: View {
         self.foreground = foreground
         self.background = background
         self.focusColor = focusColor
+        self.followStyleChanges = followStyleChanges
     }
+
+    var scrollText: String? { styled == nil || !followStyleChanges ? text : nil }
+    var scrollStyle: StyledScreen? { followStyleChanges ? styled : nil }
 
     public var body: some View {
         let plain = styled == nil ? (text ?? "").components(separatedBy: "\n") : []
@@ -79,10 +84,10 @@ public struct TerminalScreenView: View {
             }
             .padding(.horizontal, 10)
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: text) { _ in
-                if follow && styled == nil { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: scrollText) { _ in
+                if follow { proxy.scrollTo("end", anchor: .bottom) }
             }
-            .onChange(of: styled) { _ in
+            .onChange(of: scrollStyle) { _ in
                 if follow { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: follow) { on in

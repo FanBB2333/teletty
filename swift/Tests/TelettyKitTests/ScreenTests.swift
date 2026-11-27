@@ -1,8 +1,20 @@
 import SwiftUI
-import TelettyKit
+@testable import TelettyKit
 import XCTest
 
 final class ScreenTests: XCTestCase {
+    @MainActor
+    func testHostCanFollowTextAndLocalizeEveryKey() throws {
+        let styled = try JSONDecoder().decode(StyledScreen.self, from: Data(Self.screenJSON.utf8))
+        let view = TerminalScreenView(text: "same", styled: styled, followStyleChanges: false)
+        XCTAssertEqual(view.scrollText, "same")
+        XCTAssertNil(view.scrollStyle)
+        XCTAssertEqual(TerminalScreenView(styled: styled).scrollStyle, styled)
+        XCTAssertEqual(TerminalKeyGrid.keyIDs, ["esc", "tab", "up", "down", "left", "right", "backspace", "enter",
+            "ctrl+c", "ctrl+d", "shift+tab", "esc2", "ctrl+o", "ctrl+t", "pageup", "pagedown",
+            "1", "2", "3", "4", "y", "n", "space", "/"])
+    }
+
     // Output of the ANSI and bordered-question fixtures in the server tests.
     static let screenJSON = #"""
     {"text":"red plain ok","lines":[[["red",1],[" plain ",0],["ok",2]]],

@@ -29,6 +29,8 @@ public struct TerminalKeyGrid: View {
          Key("space", "␣", "Space", symbol: "space"), Key("/", "/", "Slash")],
     ]
 
+    public static let keyIDs = rows.flatMap { $0.map(\.id) }
+
     private let labels: [String: String]
     private let keycaps: [String: String]
     private let enabled: Bool
