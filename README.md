@@ -2,6 +2,38 @@
 
 teletty runs interactive programs in real terminals. You can type into a shell, read a full-screen TUI in colour, or answer a dialog from Python, the command line, or a browser. A fleet can hold terminals on the built-in headless PTY host, a private tmux server, and herdr.
 
+teletty drives programs the way a person does: through their own terminal interface and the keyboard. Nothing sits between your code and the program, no proxy and no SDK, so a full-screen TUI such as an AI coding CLI behaves exactly as it does when you use it yourself. teletty was extracted from [Papertown](https://github.com/FanBB2333/papertown), which runs its agents this way.
+
+## What is in the repository
+
+| Part | Where | What it gives you |
+| --- | --- | --- |
+| Python core | `src/teletty` | Backends for the headless PTY host, tmux and herdr, a VT emulator with styled screens, dialog detection and answers, a fleet registry, the `teletty` CLI and the HTTP API |
+| Web | `web/` (`@teletty/web`) | React components and hooks: a live screen, typing, the key bar, a wall of screens and the dialog. `teletty serve` ships a standalone page built from them |
+| Swift | `Package.swift`, `swift/` (`TelettyKit`) | SwiftUI views for iOS and macOS: the screen, previews, the hardware and on-screen keyboards, and an HTTP client |
+
+## Use it from another project
+
+Keep a checkout next to your project and refer to it by path, so an edit in teletty shows up at once in all three toolchains:
+
+```toml
+# pyproject.toml (uv)
+[tool.uv.sources]
+teletty = { path = "../teletty", editable = true }
+```
+
+```jsonc
+// package.json (pnpm); add react and react-dom to Vite's resolve.dedupe
+"@teletty/web": "link:../teletty/web"
+```
+
+```swift
+// Package.swift
+.package(path: "../teletty")   // product "TelettyKit"
+```
+
+[Papertown's setup](docs/papertown.md) shows a complete example, including the values a host passes to keep its own terminal names, messages and sockets.
+
 ## Install
 
 From this checkout, use Python 3.11 or later on macOS or Linux. The Python core uses the standard library. Install the HTTP extra for the server and browser UI.
