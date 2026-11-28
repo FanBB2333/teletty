@@ -177,14 +177,12 @@ open and close. `pnpm --dir web build:app` writes it to `src/teletty/static/`.
 
 ## How Papertown uses it
 
-teletty lives next to Papertown: `~/repos/teletty` beside `~/repos/papertown`. Papertown refers to that checkout by path
-in all three toolchains, so an edit in teletty shows up in Papertown at once:
+Papertown includes teletty as a Git submodule in `teletty/`. All three toolchains use path dependencies,
+so edits in teletty show up in Papertown at once.
 
-- Python: `server/pyproject.toml` depends on `teletty`, with `[tool.uv.sources] teletty = { path = "../../teletty",
-  editable = true }`.
-- Web: `web/package.json` depends on `"@teletty/web": "link:../../teletty/web"`; Vite dedupes React and allows the
-  directory.
-- Swift: `ios/Package.swift` has `.package(path: "../../teletty")` and PapertownUI depends on `TelettyKit`.
-- `teletty.lock` at Papertown's root records the teletty repository URL and the commit Papertown was last checked with;
-  `scripts/teletty.sh setup | status | pin` clones the sibling checkout when it is missing, reports whether it matches,
-  and records the current commit.
+- In `server/pyproject.toml`, the uv source is `teletty = { path = "../teletty", editable = true }`.
+- In `web/package.json`, the dependency is `"@teletty/web": "link:../teletty/web"`. Vite dedupes React and
+  allows the Papertown root.
+- In `ios/Package.swift`, `.package(path: "../teletty")` supplies PapertownUI with `TelettyKit`.
+
+Papertown records the submodule commit. For setup and changes to teletty, see [Papertown integration](papertown.md).

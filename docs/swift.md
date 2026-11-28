@@ -3,8 +3,8 @@
 Add the package at the repository root to an iOS 16+ or macOS 13+ project. The SwiftPM package identity is `teletty` and the library product and import are `TelettyKit`.
 
 ```swift
-// In the consuming Package.swift
-dependencies: [.package(path: "../../teletty")]
+// In ios/Package.swift, with the teletty/ submodule at the project root
+dependencies: [.package(path: "../teletty")]
 // In the consuming target's dependencies
 .product(name: "TelettyKit", package: "teletty")
 ```

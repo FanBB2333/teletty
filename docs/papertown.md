@@ -1,6 +1,8 @@
 # Papertown integration
 
-Papertown loads the sibling checkout at `../teletty` from its Python server, Vite app and Swift package. From the Papertown root, `scripts/teletty.sh setup` clones a missing checkout at the revision in `teletty.lock` or validates an existing checkout's origin and HEAD. `status` shows its HEAD, pin and working-tree state. `pin` requires a clean checkout and a HEAD reachable from a fetched remote branch. `pin --force` overrides these two checks.
+Papertown's Python server, Vite app and Swift package use the Git submodule in `teletty/`. Clone them together with `git clone --recurse-submodules https://github.com/FanBB2333/papertown.git`. In an existing Papertown clone, run `git submodule update --init` from its root to check out the recorded commit.
+
+To change teletty, first run `git switch main` in `teletty/`, since submodules usually start with a detached HEAD. Run teletty's tests, then commit and push there. From the Papertown root, run `git add teletty` and commit the updated pointer. Setting `push.recurseSubmodules=check` in Papertown blocks a push that references an unpushed teletty commit.
 
 ## Server
 
@@ -20,6 +22,6 @@ In `server/`, `uv sync --frozen` installs the editable Python package. `uv run -
 
 ## Web and native clients
 
-The React app links `@teletty/web` from its sibling and uses the host's React instance. It supplies translated labels, its existing room scroll position, wall tile headers and footers, and the Kumo dialog around `usePrompt`. The host's API adapter handles its routes, authentication, demo data and translations. The shared stylesheet supplies screen and wall layout. Papertown supplies its four looks and watch-bucket colours.
+The React app links `@teletty/web` from `teletty/web` in the Papertown repository and uses the host's React instance. It supplies translated labels, its existing room scroll position, wall tile headers and footers, and the Kumo dialog around `usePrompt`. The host's API adapter handles its routes, authentication, demo data and translations. The shared stylesheet supplies screen and wall layout. Papertown supplies its four looks and watch-bucket colours.
 
 PapertownUI imports the local Swift product `TelettyKit`. It binds `TerminalScreenView`, `ScreenPreview`, `TerminalKeyGrid` and `TerminalKeyboard` to its conversation store. Help and accessibility labels come from `AppLanguage`. Wrap, type size and key visibility still use `PTTerminalWrap`, `PTTerminalSize` and `PTTerminalKeys`. Both the macOS and iOS targets build through Papertown's existing `Papertown` scheme.

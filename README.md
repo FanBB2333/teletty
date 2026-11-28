@@ -14,7 +14,7 @@ teletty drives programs the way a person does: through their own terminal interf
 
 ## Use it from another project
 
-Keep a checkout next to your project and refer to it by path, so an edit in teletty shows up at once in all three toolchains:
+Add teletty as a submodule from your project root with `git submodule add https://github.com/FanBB2333/teletty.git teletty`. The examples below assume each manifest is one directory below the project root. You can also point these dependencies at a local checkout. Edits in teletty show up at once in all three toolchains.
 
 ```toml
 # pyproject.toml (uv)

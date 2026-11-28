@@ -29,7 +29,7 @@ Mount the room with `key={detail.terminal.id}` so each terminal owns its input q
 
 ## Installation
 
-For a sibling checkout with a host app under `web/`, use `"@teletty/web": "link:../../teletty/web"` in the host's dependencies. The package exports TypeScript sources and requires React and React DOM `^18.3.1`. A linked Vite app can set `resolve.dedupe` to `['react', 'react-dom']` and include both the host and the package in `server.fs.allow`.
+For a host app under `web/` with a `teletty/` submodule at the project root, use `"@teletty/web": "link:../teletty/web"` in the host's dependencies. The package exports TypeScript sources and requires React and React DOM `^18.3.1`. A linked Vite app can set `resolve.dedupe` to `['react', 'react-dom']` and include the host repository root in `server.fs.allow`.
 
 ## Screen and input
 
