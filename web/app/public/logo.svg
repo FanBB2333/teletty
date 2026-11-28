@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 0 60 60">
+  <defs><clipPath id="tt-logo"><path d="M8 56V17h44v28L41 56Z"/></clipPath></defs>
+  <path d="M49.5 9.2a6.3 6.3 0 0 1 6.3 6.3M49.5 3.6a11.9 11.9 0 0 1 11.9 11.9" fill="none" stroke="#b3a184" stroke-width="2.3" stroke-linecap="round"/>
+  <g clip-path="url(#tt-logo)">
+    <rect width="64" height="64" fill="#fcf8f0"/>
+    <rect y="17" width="64" height="9" fill="#c2663f"/>
+    <rect x="44" y="17" width="8" height="9" fill="#9e4f2f"/>
+  </g>
+  <path d="M8 26h44" stroke="#2f261d" stroke-width="2" stroke-linecap="round"/>
+  <path d="M15 32.5l6 5-6 5" fill="none" stroke="#2f261d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24.5" y="32" width="5.5" height="11" rx="0.8" fill="#f6dc9c" stroke="#2f261d" stroke-width="1.6"/>
+  <path d="M15 49.5h19" stroke="#c2b39a" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M52 45h-8a3 3 0 0 0-3 3v8" fill="#eadcc3" stroke="#2f261d" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M8 56V17h44v28L41 56Z" fill="none" stroke="#2f261d" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>

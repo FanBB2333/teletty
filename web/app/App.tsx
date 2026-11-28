@@ -101,7 +101,7 @@ export function App({ client, labels = appLabels }: { client: TelettyClient; lab
   }, []);
   useEffect(() => { document.title = labels.brand; }, [labels.brand]);
   return <>
-    <header className="masthead"><a href="#">{labels.brand}</a></header>
+    <header className="masthead"><a href="#"><img src="./favicon.svg" alt="" width="24" height="24" />{labels.brand}</a></header>
     <main>{id ? <Room key={id} id={id} client={client} labels={labels} /> : <Wall client={client} labels={labels} />}</main>
   </>;
 }

@@ -2,6 +2,8 @@
 
 <div align="center">
 
+<img src="web/app/public/logo.svg" width="88" alt="teletty">
+
 # teletty
 
 **teletty runs interactive programs in real terminals and drives them from Python, the command line, a browser, or SwiftUI.**
