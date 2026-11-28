@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./styles.css": "./src/styles.css"
+    "./styles.css": "./src/styles.css",
+    "./logo.svg": "./app/public/logo.svg"
   },
   "types": "./src/index.ts",
   "main": "./src/index.ts",
